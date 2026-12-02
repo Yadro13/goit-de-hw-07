@@ -1,0 +1,61 @@
+name: hometasks-hw07
+
+services:
+  metadata:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run prepare.py first}
+    volumes:
+      - metadata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow", "-d", "airflow"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: olympic_dataset
+      MYSQL_USER: olympics
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Run prepare.py first}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run prepare.py first}
+    volumes:
+      - mysql:/var/lib/mysql
+      - ./data/01_athletes.sql:/docker-entrypoint-initdb.d/01_athletes.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql --host=127.0.0.1 --user=olympics olympic_dataset --execute='SELECT 1 FROM athlete_event_results LIMIT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  airflow:
+    image: apache/airflow:3.4.0-python3.12
+    command: standalone
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:?Run prepare.py first}
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${POSTGRES_PASSWORD}@metadata:5432/airflow
+      AIRFLOW__SCHEDULER__SCHEDULER_HEARTBEAT_SEC: "2"
+      AIRFLOW_CONN_OLYMPICS_MYSQL: mysql://olympics:${MYSQL_PASSWORD}@mysql:3306/olympic_dataset
+    depends_on:
+      metadata:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18707:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - airflow-logs:/opt/airflow/logs
+
+volumes:
+  metadata:
+  mysql:
+  airflow-logs:
